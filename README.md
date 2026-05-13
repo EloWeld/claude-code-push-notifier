@@ -35,6 +35,7 @@ For common tools (`Bash`, `Edit`, `Write`, `Read`, `Glob`, `Grep`, `WebFetch`, `
 2. `alerter` shows the notification, waits up to 10 minutes for a click.
 3. On Resume click, the script tries to focus the **originating terminal**:
    - `TERM_PROGRAM=Apple_Terminal` → AppleScript walks `windows × tabs`, finds the tab whose `tty` matches the captured one, brings the window forward and selects that tab. **No new `claude --resume` is started** — the live session is already in that tab, you just type your next prompt.
+   - `TERM_PROGRAM=iTerm.app` → AppleScript walks `windows × tabs × sessions` (so split panes work too), matches `tty`, selects that session and activates iTerm2. Same idea: no new process, you land in the live tab.
    - `TERM_PROGRAM=vscode` → activates VS Code via bundle id (`com.microsoft.VSCode`, then `…VSCodeInsiders`, `…code.oss`, `com.vscodium`). VS Code's AppleScript surface doesn't let us focus a specific terminal panel, so we just bring the app forward — your last-focused integrated terminal comes with it.
    - Anything else, **or the originating window has been closed since** → fallback: a one-shot `~/.claude/tmp/resume-XXXXXX.command` is generated with `cd <cwd> && claude --resume <id>`, `open -a Terminal` launches a fresh Terminal.app window with it. The launcher self-deletes after you exit claude; stale ones (>1 h) are swept on the next run.
 
@@ -103,8 +104,9 @@ See [TODO.md](TODO.md) — numbered steps from `curl`-ing the alerter binary to 
 | Terminal | Notification | Resume click |
 |---|---|---|
 | **Apple Terminal** | ✅ full | ✅ focuses the exact tab via `tty` match |
+| **iTerm2** | ✅ full | ✅ focuses the exact session (works across split panes) via `tty` match |
 | **VS Code** integrated terminal | ✅ full | ⚠️ focuses the app, not the specific panel |
-| **iTerm2 / Ghostty / Warp / kitty / WezTerm** | ✅ full | ↪︎ fallback: spawns a new Terminal.app window with `claude --resume` |
+| **Ghostty / Warp / kitty / WezTerm** | ✅ full | ↪︎ fallback: spawns a new Terminal.app window with `claude --resume` |
 | Originating tab already closed | ✅ full | ↪︎ same fallback |
 
 | macOS | Status |
@@ -136,7 +138,7 @@ Available macOS sounds live in `/System/Library/Sounds/`.
 ## Known limitations
 
 - **VS Code focus is app-wide, not panel-specific**: when Resume fires from a VS Code integrated terminal, we can only bring the VS Code app forward — we can't pinpoint a specific terminal panel. The user lands in whichever editor/terminal was last active in the front window.
-- **Unknown terminals (iTerm2, Ghostty, Warp, kitty, …)** fall through to the "new Terminal.app window with `claude --resume`" path. They're not detected and not focused. Easy to extend in `notify-alerter.sh` if you need them — pattern is the same as the `Apple_Terminal` branch.
+- **Unknown terminals (Ghostty, Warp, kitty, WezTerm, …)** fall through to the "new Terminal.app window with `claude --resume`" path. They're not detected and not focused. Easy to extend in `notify-alerter.sh` if you need them — pattern is the same as the `Apple_Terminal` / `iTerm.app` branches.
 - **Async hook reparenting**: `async: true` hooks may be detached from claude after spawn, so the script captures `$PPID`'s tty in its **first line**, before alerter blocks. If that capture fails (parent already dead), the script falls back to "new Terminal.app window".
 - **First trigger**: macOS will prompt for notification permission on the app that delivers (usually Script Editor or Terminal). Without explicit approval — silence.
 - **`alerter` is not in Homebrew**: you have to grab the zip manually (see TODO).

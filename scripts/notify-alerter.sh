@@ -3,6 +3,7 @@
 #
 # On Resume click, the script tries to FOCUS the originating terminal:
 #   - Apple Terminal.app — finds the tab by tty and brings it forward.
+#   - iTerm2 — finds the session by tty across windows × tabs × splits.
 #   - VS Code integrated terminal — activates the VS Code app.
 #   - Anything else / window already closed — falls back to a fresh Terminal.app
 #     window running `cd <cwd> && claude --resume <session_id>`.
@@ -139,6 +140,33 @@ APPLESCRIPT
   [[ "$out" == "ok" ]]
 }
 
+# Focus iTerm2 session by tty (matches across windows × tabs × splits). Returns 0 on success.
+focus_iterm2_tty() {
+  [[ -z "$CAPTURED_TTY" ]] && return 1
+  local out
+  out=$(FOCUS_TTY="$CAPTURED_TTY" osascript <<'APPLESCRIPT' 2>/dev/null
+tell application "iTerm"
+  set targetTTY to (system attribute "FOCUS_TTY")
+  repeat with w in windows
+    repeat with t in tabs of w
+      repeat with s in sessions of t
+        try
+          if (tty of s) is targetTTY then
+            tell s to select
+            activate
+            return "ok"
+          end if
+        end try
+      end repeat
+    end repeat
+  end repeat
+  return "notfound"
+end tell
+APPLESCRIPT
+)
+  [[ "$out" == "ok" ]]
+}
+
 # Activate any installed VS Code variant. Returns 0 on success.
 focus_vscode() {
   local bid
@@ -172,6 +200,9 @@ EOF
 case "$CAPTURED_TERM" in
   Apple_Terminal)
     focus_terminal_app_tty || open_new_terminal_with_resume
+    ;;
+  iTerm.app)
+    focus_iterm2_tty || open_new_terminal_with_resume
     ;;
   vscode)
     focus_vscode || open_new_terminal_with_resume
