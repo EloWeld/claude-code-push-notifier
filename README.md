@@ -1,6 +1,17 @@
 # Claude Code Push Notifier
 
-Native macOS push notifications for [Claude Code](https://claude.com/claude-code) with a one-click button to jump back into the session via `claude --resume`.
+![macOS](https://img.shields.io/badge/macOS-13%2B-black?logo=apple)
+![shell](https://img.shields.io/badge/shell-bash-1f425f?logo=gnubash&logoColor=white)
+![license](https://img.shields.io/badge/license-MIT-green)
+![status](https://img.shields.io/badge/status-stable-brightgreen)
+
+Native macOS push notifications for [Claude Code](https://claude.com/claude-code) with a one-click **Resume** button that jumps you straight back into the originating terminal tab (or starts a fresh `claude --resume` if the tab is gone).
+
+> **TL;DR** — Hook `Stop` and `PermissionRequest` → get a native Notification Center banner with the Claude icon, the project name, and the last prompt. Click **Resume** → land back in the exact terminal tab you left. Install in one command via the bundled Claude skill.
+
+<p align="center">
+  <img src="assets/example.png" alt="Two stacked macOS notifications: a Permission · Bash request showing the command, and a Done banner showing the user's last prompt" width="520">
+</p>
 
 ## Why
 
@@ -8,25 +19,13 @@ Out of the box, Claude Code only talks to you inside the terminal. The moment yo
 
 - hooks `Stop` and `PermissionRequest`;
 - shows a native macOS notification with the Claude icon, contextual subtitle, and a sound;
-- adds a **Resume** action button — clicking it opens a fresh Terminal.app window and runs `claude --resume <session_id>` in the original project directory.
+- adds a **Resume** action button — clicking it focuses the original terminal tab when possible, or opens a fresh Terminal.app window running `claude --resume <session_id>` in the project directory.
 
 ## What the notification looks like
 
-**Stop** (Claude has finished responding):
-```
-Claude · <project>
-Done
-«<last user prompt, ≤100 chars>»
-                                                            [Resume]
-```
+**Stop** (Claude has finished responding) — title `Claude · <project>`, subtitle `Done`, body is the last user prompt (≤100 chars).
 
-**PermissionRequest** (Claude is asking for permission):
-```
-Claude · <project>
-Permission · <tool_name>
-<key tool_input fields, ≤90 chars>
-                                                            [Resume]
-```
+**PermissionRequest** (Claude is asking for permission) — title `Claude · <project>`, subtitle `Permission · <tool_name>`, body is the key field of `tool_input` (≤90 chars).
 
 For common tools (`Bash`, `Edit`, `Write`, `Read`, `Glob`, `Grep`, `WebFetch`, `WebSearch`, `Agent`, `Task`) the script surfaces meaningful fields: command / file path / pattern / URL. For unknown tools — the serialized `tool_input`.
 
@@ -92,9 +91,27 @@ Clone https://github.com/EloWeld/claude-code-push-notifier into /tmp/, cd into i
 
 Claude will clone the repo, `cd` into it, pick up the project-scoped skill automatically, and start `/install-push-notifier`. From there it's the same dialog as option A.
 
-### C. Manual
+<details>
+<summary><b>C. Manual install (8 steps)</b></summary>
 
-See [TODO.md](TODO.md) — 8 numbered steps from `curl` to a live smoke test.
+See [TODO.md](TODO.md) — numbered steps from `curl`-ing the alerter binary to a live smoke test. Use this if you want to know exactly what touches your machine, or if you're scripting the install yourself.
+
+</details>
+
+## Compatibility
+
+| Terminal | Notification | Resume click |
+|---|---|---|
+| **Apple Terminal** | ✅ full | ✅ focuses the exact tab via `tty` match |
+| **VS Code** integrated terminal | ✅ full | ⚠️ focuses the app, not the specific panel |
+| **iTerm2 / Ghostty / Warp / kitty / WezTerm** | ✅ full | ↪︎ fallback: spawns a new Terminal.app window with `claude --resume` |
+| Originating tab already closed | ✅ full | ↪︎ same fallback |
+
+| macOS | Status |
+|---|---|
+| 13 Ventura | ✅ tested |
+| 14 Sonoma | ✅ tested |
+| 15 Sequoia | ✅ works; sender app icon may fall back to default if the bundle id isn't registered in LaunchServices — see Known limitations |
 
 ## Customization
 
