@@ -32,11 +32,12 @@ For common tools (`Bash`, `Edit`, `Write`, `Read`, `Glob`, `Grep`, `WebFetch`, `
 
 ## Click flow
 
-1. Hook fires → `notify-alerter.sh` reads the JSON payload from stdin (async).
+1. Hook fires → `notify-alerter.sh` reads the JSON payload from stdin (async). At the very first line of the script it also captures the **parent terminal's tty** (`ps -o tty= -p $PPID`) and `TERM_PROGRAM` env var — needed later, before any async detachment can reparent the process.
 2. `alerter` shows the notification, waits up to 10 minutes for a click.
-3. On click, a one-shot `~/.claude/tmp/resume-XXXXXX.command` is created with `cd <cwd> && claude --resume <id>`.
-4. `open -a Terminal` opens a new Terminal.app window and runs the launcher.
-5. After you exit claude, the launcher deletes itself; stale ones (>1h) get swept on the next run.
+3. On Resume click, the script tries to focus the **originating terminal**:
+   - `TERM_PROGRAM=Apple_Terminal` → AppleScript walks `windows × tabs`, finds the tab whose `tty` matches the captured one, brings the window forward and selects that tab. **No new `claude --resume` is started** — the live session is already in that tab, you just type your next prompt.
+   - `TERM_PROGRAM=vscode` → activates VS Code via bundle id (`com.microsoft.VSCode`, then `…VSCodeInsiders`, `…code.oss`, `com.vscodium`). VS Code's AppleScript surface doesn't let us focus a specific terminal panel, so we just bring the app forward — your last-focused integrated terminal comes with it.
+   - Anything else, **or the originating window has been closed since** → fallback: a one-shot `~/.claude/tmp/resume-XXXXXX.command` is generated with `cd <cwd> && claude --resume <id>`, `open -a Terminal` launches a fresh Terminal.app window with it. The launcher self-deletes after you exit claude; stale ones (>1 h) are swept on the next run.
 
 ## Dependencies
 
@@ -117,9 +118,10 @@ Available macOS sounds live in `/System/Library/Sounds/`.
 
 ## Known limitations
 
-- **Same-session id**: Terminal.app can't "focus the specific tab that ran the session". Resume always opens a **new** window. If the previous window is still alive, you'll end up with two tabs pointing at the same session.
+- **VS Code focus is app-wide, not panel-specific**: when Resume fires from a VS Code integrated terminal, we can only bring the VS Code app forward — we can't pinpoint a specific terminal panel. The user lands in whichever editor/terminal was last active in the front window.
+- **Unknown terminals (iTerm2, Ghostty, Warp, kitty, …)** fall through to the "new Terminal.app window with `claude --resume`" path. They're not detected and not focused. Easy to extend in `notify-alerter.sh` if you need them — pattern is the same as the `Apple_Terminal` branch.
+- **Async hook reparenting**: `async: true` hooks may be detached from claude after spawn, so the script captures `$PPID`'s tty in its **first line**, before alerter blocks. If that capture fails (parent already dead), the script falls back to "new Terminal.app window".
 - **First trigger**: macOS will prompt for notification permission on the app that delivers (usually Script Editor or Terminal). Without explicit approval — silence.
-- **`PermissionRequest` + Resume**: if the hook fires while the original session is still live, the new `--resume` window may briefly contend with the in-flight permission prompt. In practice claude treats it as a regular resume and continues from where it was. If you see duplicates, swap the action for "just activate Terminal" — one line in the script.
 - **`alerter` is not in Homebrew**: you have to grab the zip manually (see TODO).
 - **macOS Sequoia (15)+**: the sender app icon may be replaced with the default icon if its bundle id isn't registered in LaunchServices. Doesn't affect the `--app-icon` glyph.
 

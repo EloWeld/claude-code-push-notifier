@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Stop / PermissionRequest hook → alerter notification with "Resume" action.
-# Clicking Resume opens a new Terminal.app window running:
-#   cd <cwd> && claude --resume <session_id>
+#
+# On Resume click, the script tries to FOCUS the originating terminal:
+#   - Apple Terminal.app — finds the tab by tty and brings it forward.
+#   - VS Code integrated terminal — activates the VS Code app.
+#   - Anything else / window already closed — falls back to a fresh Terminal.app
+#     window running `cd <cwd> && claude --resume <session_id>`.
 #
 # Usage:
 #   notify-alerter.sh stop        (default)
@@ -12,6 +16,16 @@ set -uo pipefail
 ALERTER="$HOME/.local/bin/alerter"
 ICON="$HOME/.claude/assets/claude-code-icon.png"
 
+# ─── Capture parent terminal context AT HOOK START ────────────────────────
+# (must happen before any blocking ops — async hooks can be reparented to 1)
+CAPTURED_TTY=""
+_tty=$(ps -o tty= -p "$PPID" 2>/dev/null | tr -d ' \t')
+if [[ -n "$_tty" && "$_tty" != "?" && "$_tty" != "??" ]]; then
+  CAPTURED_TTY="/dev/$_tty"
+fi
+CAPTURED_TERM="${TERM_PROGRAM:-}"
+
+# ─── Parse hook payload ───────────────────────────────────────────────────
 input="$(cat)"
 session_id=$(printf '%s' "$input" | jq -r '.session_id // empty')
 cwd=$(printf '%s' "$input" | jq -r '.cwd // empty')
@@ -19,7 +33,7 @@ transcript=$(printf '%s' "$input" | jq -r '.transcript_path // empty')
 
 project_tag=$(basename "${cwd:-?}")
 
-# Helper: shorten a string to N chars, collapse whitespace, replace $HOME with ~
+# Shorten + collapse whitespace + replace $HOME with ~
 shorten() {
   local s="$1" n="${2:-80}"
   s="${s//$HOME/\~}"
@@ -30,6 +44,7 @@ shorten() {
   printf '%s' "$s"
 }
 
+# ─── Build notification content per mode ──────────────────────────────────
 case "${1:-stop}" in
   permission)
     sound="Bottle"
@@ -96,20 +111,72 @@ result=$("$ALERTER" \
 choice=$(printf '%s' "$result" | jq -r '.activationValue // empty')
 [[ "$choice" == "Resume" ]] || exit 0
 
-# One-shot launcher (avoids AppleScript escaping headaches)
-mkdir -p "$HOME/.claude/tmp"
-launcher=$(mktemp "$HOME/.claude/tmp/resume-XXXXXX")
-mv "$launcher" "$launcher.command"
-launcher="$launcher.command"
-cat > "$launcher" <<EOF
+# ─── Resume strategies ────────────────────────────────────────────────────
+
+# Focus Terminal.app tab by tty. Returns 0 on success.
+focus_terminal_app_tty() {
+  [[ -z "$CAPTURED_TTY" ]] && return 1
+  local out
+  out=$(FOCUS_TTY="$CAPTURED_TTY" osascript <<'APPLESCRIPT' 2>/dev/null
+tell application "Terminal"
+  set targetTTY to (system attribute "FOCUS_TTY")
+  repeat with w in windows
+    repeat with t in tabs of w
+      try
+        if (tty of t) is targetTTY then
+          set frontmost of w to true
+          set selected of t to true
+          activate
+          return "ok"
+        end if
+      end try
+    end repeat
+  end repeat
+  return "notfound"
+end tell
+APPLESCRIPT
+)
+  [[ "$out" == "ok" ]]
+}
+
+# Activate any installed VS Code variant. Returns 0 on success.
+focus_vscode() {
+  local bid
+  for bid in com.microsoft.VSCode com.microsoft.VSCodeInsiders com.visualstudio.code.oss com.vscodium; do
+    if osascript -e "tell application id \"$bid\" to activate" 2>/dev/null; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Last resort: open a new Terminal.app window and run `claude --resume`.
+open_new_terminal_with_resume() {
+  mkdir -p "$HOME/.claude/tmp"
+  local launcher
+  launcher=$(mktemp "$HOME/.claude/tmp/resume-XXXXXX")
+  mv "$launcher" "$launcher.command"
+  launcher="$launcher.command"
+  cat > "$launcher" <<EOF
 #!/bin/zsh
 cd $(printf '%q' "$cwd")
 claude --resume $(printf '%q' "$session_id")
 rm -f "\$0"
 EOF
-chmod +x "$launcher"
+  chmod +x "$launcher"
+  open -a Terminal "$launcher"
+  find "$HOME/.claude/tmp" -name 'resume-*.command' -mmin +60 -delete 2>/dev/null || true
+}
 
-open -a Terminal "$launcher"
-
-# Sweep stale launchers (>1h)
-find "$HOME/.claude/tmp" -name 'resume-*.command' -mmin +60 -delete 2>/dev/null || true
+# ─── Dispatch based on captured TERM_PROGRAM ──────────────────────────────
+case "$CAPTURED_TERM" in
+  Apple_Terminal)
+    focus_terminal_app_tty || open_new_terminal_with_resume
+    ;;
+  vscode)
+    focus_vscode || open_new_terminal_with_resume
+    ;;
+  *)
+    open_new_terminal_with_resume
+    ;;
+esac
